@@ -38,20 +38,64 @@ CONTENT_TAGS = {
   'dd',
 }
 
+ANCHOR_OR_TAG_RE = re.compile(r"(<a\b.*?</a>|<[^>]+>)", re.DOTALL)
+BARE_VINAYA_LINK_RE = re.compile(r"(https://suttacentral\.net/pli-tv-[\w-]+)(?=#)")
+SUTTA_BRAHMALI_RE = re.compile(
+  r"(https://suttacentral\.net/(?!pli-tv-|edition/)[a-z][a-z0-9.-]+)/en/brahmali\b"
+)
+SC_ENDASH_URL_RE = re.compile(r"https://suttacentral\.net/[^\s\"'<>#]+%E2%80%93[^\s\"'<>#]*")
+SAF_RE = re.compile(r"\bSAF\b")
+SAF_URL = "https://buddhistuniversity.net/content/articles/south-asian-flora_liyanaratne"
+OPM_RE = re.compile(r"\bOPM\b")
+OPM_URL = "https://archive.org/details/oldestpalimanuscriptoscarvonhinueber_931_d"
+
+# Upstream SuttaCentral HTML typos in the Brahmali edition where markdown links
+# were misparsed or malformed.
+UPSTREAM_HTML_FIXES = (
+  # https://github.com/suttacentral/bilara-data/pull/4279
+  ("https://suttacentral.nethttps://suttacentral.net", "https://suttacentral.net"),
+  ("/en/brahmali/en/brahmali", "/en/brahmali"),
+  ("https://suttacentral.net/pli-tv-Kd%C2%A014/", "https://suttacentral.net/pli-tv-kd14/"),
+  ("https://suttacentral.net/an4/en/brahmali#244", "https://suttacentral.net/an4.244/en/sujato"),
+  (
+    '<a href="https://suttacentral.net/pli-tv-kd21.1.1.1)%20begins%20soon%20after%20the%20Buddha%E2%80%99s%20passing%20away%20and,%20as%20I%20have%20suggested,%20it%20forms%20a%20seamless%20whole%20with%20the%20Mah%C4%81parinibb%C4%81na%20Sutta,%20DN%C2%A016.%20Up%20to%20this%20point,%20we%20have%20been%20concerned%20with%20rules%20and%20regulations%20that%20were%20at%20least%20ostensibly%20laid%20down%20by%20the%20Buddha.%20Now%20that%20we%20move%20into%20the%20post-%3Ci%20translate=\'no\'%20lang=\'pli\'%3Eparinibb%C4%81na%3C/i%3E%20period,%20the%20time%20for%20laying%20down%20new%20rules%20has%20come%20to%20an%20end.%20The%20monastic%20community%20would%20have%20been%20guided%20by%20the%20Buddha%E2%80%99s%20injunction,%20found%20among%20other%20places%20at%20[DN%C2%A016/en/brahmali#1.6.13](dn16:1.6.13">Kd\u00a021</a>',
+    '<a href="https://suttacentral.net/pli-tv-kd21/en/brahmali#1.1.1">Kd\u00a021</a> begins soon after the Buddha’s passing away and, as I have suggested, it forms a seamless whole with the Mahāparinibbāna Sutta, DN\u00a016. Up to this point, we have been concerned with rules and regulations that were at least ostensibly laid down by the Buddha. Now that we move into the post-<i lang="pli" translate="no">parinibbāna</i> period, the time for laying down new rules has come to an end. The monastic community would have been guided by the Buddha’s injunction, found among other places at <a href="https://suttacentral.net/dn16/en/sujato#1.6.13">DN\u00a016:1.6.13</a>',
+  ),
+  (
+    '<a href="https://suttacentral.net/pli-tv-bu-vb-np10),%20%E2%80%9Cto%20confront%E2%80%9D%20at%20[Kd%C2%A01/en/brahmali#24.5.5](pli-tv-kd1:24.5.5">Bu\u00a0NP\u00a010</a>',
+    '<a href="https://suttacentral.net/pli-tv-bu-vb-np10/en/brahmali">Bu\u00a0NP\u00a010</a>, “to confront” at <a href="https://suttacentral.net/pli-tv-kd1/en/brahmali#24.5.5">Kd\u00a01:24.5.5</a>',
+  ),
+  (
+    '<a href="https://suttacentral.net/pli-tv-bu-vb-pc83/en/brahmali#1.2.11,%20monastics%20would%20not%20normally%20go%20for%20alms%20to%20the%20%3Ci%20translate=\'no\'%20lang=\'pli\'%3Eantepura%3C/i%3E">Bu\u00a0Pc\u00a083:1.2.11</a>',
+    '<a href="https://suttacentral.net/pli-tv-bu-vb-pc83/en/brahmali#1.2.11">Bu\u00a0Pc\u00a083:1.2.11</a>, monastics would not normally go for alms to the <i lang="pli" translate="no">antepura</i>',
+  ),
+)
+
 def sanitize_file_name(title: str) -> str:
   return re.sub(
     r'\s+', ' ',
-    title.replace('\u00a0', ' ').replace('\u2013', '-').replace('\u2014', '-').replace(':', '').replace('.', '').replace(',', '').replace("/", " ").replace("\"", "“")
+    title.replace('\u00a0', ' ').replace('\u2013', '-').replace('\u2014', '-').replace(':', '').replace('.', '').replace(',', '').replace('?', '').replace("/", " ").replace("\"", "“")
   ).strip()
+
+def fix_html_links(html: str) -> str:
+  for bad, good in UPSTREAM_HTML_FIXES:
+    html = html.replace(bad, good)
+  html = SC_ENDASH_URL_RE.sub(lambda m: m.group(0).replace("%E2%80%93", "-"), html)
+  html = BARE_VINAYA_LINK_RE.sub(r"\1/en/brahmali", html)
+  html = SUTTA_BRAHMALI_RE.sub(r"\1/en/sujato", html)
+  parts = ANCHOR_OR_TAG_RE.split(html)
+  for i in range(0, len(parts), 2):
+    part = SAF_RE.sub(f'<a href="{SAF_URL}">SAF</a>', parts[i])
+    part = OPM_RE.sub(f'<a href="{OPM_URL}">OPM</a>', part)
+    parts[i] = part
+  return "".join(parts)
 
 def sanitize_appendix_html(soup) -> str:
   if not isinstance(soup, bs4.NavigableString):
-    # TODO: Find SC Vinaya links and replace them with internal links
-    # This will require running this script with the canon script
     note_links = soup.find_all('a', attrs={'role': "doc-noteref"})
     for note_link in note_links:
       note_link.decompose()
-  return str(soup)
+  return fix_html_links(str(soup))
 
 class BaseEssayConfig:
   def __init__(self, folder):
@@ -82,11 +126,7 @@ class ImportEssay(BaseEssayConfig):
     def __init__(self, path: Path, html: str, url: str, previous):
       self.path = path
       self.url = url
-      # HACK to fix https://github.com/suttacentral/bilara-data/pull/4279
-      self.markdown = markdownify.markdownify(html).replace(
-        'https://suttacentral.nethttps://suttacentral.net',
-        'https://suttacentral.net'
-      )
+      self.markdown = markdownify.markdownify(html)
       self.previous = previous
       self.next = None
       if previous:
@@ -105,9 +145,11 @@ class ImportEssay(BaseEssayConfig):
       previous_link = ''
       next_link = ''
       if self.previous:
-        previous_link = f"\n\nPrevious: [{self.previous.path.stem}](./{self.previous.path.name.replace(' ', '%20')})"
+        prev_href = self.previous.path.name.replace(' ', '%20').replace('(', '%28').replace(')', '%29')
+        previous_link = f"\n\nPrevious: [{self.previous.path.stem}](./{prev_href})"
       if self.next:
-        next_link = f"## Next section: [{self.next.path.stem}](./{self.next.path.name.replace(' ', '%20')})"
+        next_href = self.next.path.name.replace(' ', '%20').replace('(', '%28').replace(')', '%29')
+        next_link = f"## Next section: [{self.next.path.stem}](./{next_href})"
       return self.path.write_text(f"""## By Ajahn Brahmali
 
 Source: <{self.url}>{previous_link}
@@ -153,6 +195,8 @@ Source: <{self.url}>{previous_link}
         # TODO: Actually include the endnotes and bibliography somehow
         break
       raise Exception(f"Unexpected tag \"{cur_elem.name}\" found in \"{self.folder.stem}\"")
+    if html_content.strip():
+      file_write_job = ImportEssay.FileWriteJob(cur_file, html_content, url, file_write_job)
     file_write_job.write_all()
 
 PALI_ROOT_TO_GLOSSARY_ITEM = dict()
@@ -205,6 +249,8 @@ class ImportGlossary(BaseEssayConfig):
       if self.linkto:  
         for w in re.split(r'\W+', pali_term):
           s = pali_stem(w)
+          if not s:
+            continue
           PALI_ROOT_TO_GLOSSARY_ITEM[s] = str(cur_file)
           if s in OTHER_WORD_FORMS:
             for a in OTHER_WORD_FORMS[s]:
